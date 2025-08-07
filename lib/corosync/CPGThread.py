@@ -94,7 +94,6 @@ class CPGThread(Thread, metaclass=Singleton):
         Actual work method
         """
         try:
-            select_timeout = 1.0
             while not self._stop_flag.is_set():
                 members_by_fd = {}
                 with self._members_lock:
@@ -102,31 +101,20 @@ class CPGThread(Thread, metaclass=Singleton):
                 for mb in mlist:
                     # The "activate" method on a CorosyncCPG is idempotent
                     mb.activate()
-                    if mb.is_active():
-                        members_by_fd[mb.fd_get()] = mb
-                if not members_by_fd:
-                    # Nobody has an active FD, even after initialisation checked.
-                    # Go to sleep for a little bit and wait for one. Mostly we won't
-                    # encounter this as most users will add at least one member before
-                    # calling start()
-                    select.select([], [], [], 0.1)
-                    continue
-
+                    fd = mb.fd_get()
+                    if fd is not None:
+                        members_by_fd[fd] = mb
                 try:
-                    ret = select.select(list(members_by_fd.keys()), [], [], select_timeout)
+                    ret = select.select(list(members_by_fd.keys()), [], [], 0.1)
                 except OSError as e:
                     if e.errno == errno.EINTR:
                         continue  # interrupted by signal; does Python3 still do this?
                     else:
                         raise e  # not recoverable
 
-                if not ret[0]:
-                    # select_timeout happened
-                    continue
-
-                if not self._stop_flag.is_set():
-                    for fd in ret[0]:
-                        members_by_fd[fd].do_dispatch()
+                ready = ret[0] if ret[0] else []
+                for fd in ready:
+                    members_by_fd[fd].do_dispatch()
 
                 # If we get here, the stop flag was set.
         except:
