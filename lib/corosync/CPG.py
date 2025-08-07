@@ -97,16 +97,19 @@ class CPG():
         object-internal housekeeping here and then pass the call on to a method
         which can be overridden by child classes.
         """
-        myaddr = self.address()
-        for addr in left:
-            # Address is a tuple of nodeid, pid, reason. We look for our own
-            # nodeid and pid
-            if addr[0] == myaddr[0] and addr[1] == myaddr[1]:
-                self._shutdown()
-        # Raise the event indicating we are ready. This clears send_message()
-        # to operate safely.
-        if not self.ready.is_set():
-            self.ready.set()
+        if self.leaving:
+            myaddr = self.address()
+            for addr in left:
+                # Address is a tuple of nodeid, pid, reason. We look for our own
+                # nodeid and pid
+                if addr[0] == myaddr[0] and addr[1] == myaddr[1]:
+                    self._shutdown()
+                    break
+        else:
+            # Raise the event indicating we are ready. This clears send_message()
+            # to operate safely.
+            if not self.ready.is_set():
+                self.ready.set()
         self.config_change(members, left, joined)
 
     def config_change(self, members, left, joined):
