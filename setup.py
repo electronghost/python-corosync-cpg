@@ -38,5 +38,5 @@ setup(
     package_dir = {'': 'lib'},
     packages = ['corosync'],
     ext_modules = [Extension('corosync.corosync_cpg', ['lib/corosync/corosync_cpg.c'],
-                             libraries=['cpg', 'quorum'], library_dirs=library_dirs)],
+                             libraries=['cpg', 'quorum', 'cmap'], library_dirs=library_dirs)],
 )

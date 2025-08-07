@@ -6,10 +6,11 @@
 #include <Python.h>
 #include <corosync/cpg.h>
 #include <corosync/quorum.h>
+#include <corosync/cmap.h>
 
 #define CHECK_RETURN_PYTHON_ERROR(errcode, report) \
 do if (errcode != CS_OK) { \
-    PyErr_Format(py_cpg_error, "%s(): returned error %d", report, errcode); \
+    PyErr_Format(py_cpg_error, "%s(): returned error %d (%s)", report, errcode, cs_strerror(errcode)); \
     return NULL; \
 } while (0)
 
@@ -372,6 +373,9 @@ static PyObject *py_cpg_mcast_joined(PyObject *self, PyObject *args)
     return Py_None;
 }
 
+/**************************************************************************/
+/* Convenience methods, not strictly CPG related but handy                */
+/**************************************************************************/
 static PyObject *py_cpg_quorum_get(PyObject *self, PyObject *args)
 {
     quorum_handle_t q_handle;
@@ -409,6 +413,171 @@ static PyObject *py_cpg_local_get(PyObject *self, PyObject *args)
 fail:
     Py_INCREF(Py_None);
     return Py_None;
+}
+
+#define PYERR_FORMAT_CMAP(func, key, errcode) \
+do { \
+    PyErr_Format(py_cpg_error, "%s(%s): returned error %d (%s)", func, key, errcode, cs_strerror(errcode)); \
+} while (0);
+
+static PyObject *py_cmap_get(PyObject *self, PyObject *args)
+{
+    cmap_handle_t       handle;
+    cs_error_t          err;
+    char                *keyname;
+    size_t              value_len, bin_len;
+    cmap_value_types_t  type;
+    union {
+        char                *string;
+        char                *binary;
+        int8_t              i8;
+        uint8_t             u8;
+        int16_t             i16;
+        uint16_t            u16;
+        int32_t             i32;
+        uint32_t            u32;
+        int64_t             i64;
+        uint64_t            u64;
+        float               flt;
+        double              dbl;
+    } val;
+    PyObject            *PYretval;
+
+    if (!PyArg_ParseTuple(args, "s", &keyname))
+        return NULL;
+
+    err = cmap_initialize(&handle);
+    if (err != CS_OK) {
+        PyErr_Format(py_cpg_error, "Cannot initialize CMAP service: %d (%s)");
+        goto fail;
+    }
+    /* cmap_get() with a NULL value pointer will just get us length and type */
+    err = cmap_get(handle, keyname, NULL, &value_len, &type);
+    if (err != CS_OK) {
+        PYERR_FORMAT_CMAP("cmap_get", keyname, err)
+        goto fail_handle;
+    }
+
+    /* Now we know the type and length of the key */
+    switch (type) {
+        case CMAP_VALUETYPE_INT8:
+            err = cmap_get_int8(handle, keyname, &val.i8);
+            if (err != CS_OK) {
+                PYERR_FORMAT_CMAP("cmap_get_int8", keyname, err)
+                goto fail_handle;
+            }
+            PYretval = PyLong_FromLong(val.i8);
+            break;
+        case CMAP_VALUETYPE_INT16:
+            err = cmap_get_int16(handle, keyname, &val.i16);
+            if (err != CS_OK) {
+                PYERR_FORMAT_CMAP("cmap_get_int16", keyname, err)
+                goto fail_handle;
+            }
+            PYretval = PyLong_FromLong(val.i16);
+            break;
+        case CMAP_VALUETYPE_INT32:
+            err = cmap_get_int32(handle, keyname, &val.i32);
+            if (err != CS_OK) {
+                PYERR_FORMAT_CMAP("cmap_get_int32", keyname, err)
+                goto fail_handle;
+            }
+            PYretval = PyLong_FromLong(val.i32);
+            break;
+        case CMAP_VALUETYPE_INT64:
+            err = cmap_get_int64(handle, keyname, &val.i64);
+            if (err != CS_OK) {
+                PYERR_FORMAT_CMAP("cmap_get_int64", keyname, err)
+                goto fail_handle;
+            }
+            PYretval = PyLong_FromLongLong(val.i64);
+            break;
+        case CMAP_VALUETYPE_UINT8:
+            err = cmap_get_uint8(handle, keyname, &val.u8);
+            if (err != CS_OK) {
+                PYERR_FORMAT_CMAP("cmap_get_uint8", keyname, err)
+                goto fail_handle;
+            }
+            PYretval = PyLong_FromUnsignedLong(val.u8);
+            break;
+        case CMAP_VALUETYPE_UINT16:
+            err = cmap_get_uint16(handle, keyname, &val.u16);
+            if (err != CS_OK) {
+                PYERR_FORMAT_CMAP("cmap_get_uint16", keyname, err)
+                goto fail_handle;
+            }
+            PYretval = PyLong_FromUnsignedLong(val.u16);
+            break;
+        case CMAP_VALUETYPE_UINT32:
+            err = cmap_get_uint32(handle, keyname, &val.u32);
+            if (err != CS_OK) {
+                PYERR_FORMAT_CMAP("cmap_get_uint32", keyname, err)
+                goto fail_handle;
+            }
+            PYretval = PyLong_FromUnsignedLong(val.u32);
+            break;
+        case CMAP_VALUETYPE_UINT64:
+            err = cmap_get_uint64(handle, keyname, &val.u64);
+            if (err != CS_OK) {
+                PYERR_FORMAT_CMAP("cmap_get_uint64", keyname, err)
+                goto fail_handle;
+            }
+            PYretval = PyLong_FromUnsignedLongLong(val.u64);
+            break;
+        case CMAP_VALUETYPE_FLOAT:
+            err = cmap_get_float(handle, keyname, &val.flt);
+            if (err != CS_OK) {
+                PYERR_FORMAT_CMAP("cmap_get_float", keyname, err)
+                goto fail_handle;
+            }
+            PYretval = PyFloat_FromDouble(val.flt);
+            break;
+        case CMAP_VALUETYPE_DOUBLE:
+            err = cmap_get_double(handle, keyname, &val.dbl);
+            if (err != CS_OK) {
+                PYERR_FORMAT_CMAP("cmap_get_double", keyname, err)
+                goto fail_handle;
+            }
+            PYretval = PyFloat_FromDouble(val.dbl);
+            break;
+        case CMAP_VALUETYPE_STRING:
+            /* cmap_get_string() will malloc() the string for us. We need to free() it ourselves */
+            err = cmap_get_string(handle, keyname, &val.string);
+            if (err != CS_OK) {
+                PYERR_FORMAT_CMAP("cmap_get_string", keyname, err)
+                goto fail_handle;
+            }
+            PYretval = PyUnicode_FromStringAndSize(val.string, value_len);
+            free(val.string);
+            break;
+        case CMAP_VALUETYPE_BINARY:
+            /* To keep our copy in case cmap_get() messes with it later */
+            bin_len = value_len;
+            val.binary = malloc(bin_len);
+            if (val.binary == NULL) {
+                PyErr_Format(py_cpg_error, "cmap_get(%s): out of memory", keyname);
+                goto fail_handle;
+            }
+            err = cmap_get(handle, keyname, val.binary, &value_len, NULL);
+            if (err != CS_OK) {
+                PYERR_FORMAT_CMAP("cmap_get", keyname, err)
+                free(val.binary);
+                goto fail_handle;
+            }
+            PYretval = PyBytes_FromStringAndSize(val.binary, bin_len);
+            free(val.binary);
+            break;
+        default:
+            PyErr_Format(py_cpg_error, "cmap_get(%s): unknown type %d", keyname, type);
+            goto fail_handle;
+    }
+    cmap_finalize(handle);
+    return PYretval;
+
+fail_handle:
+    cmap_finalize(handle);
+fail:
+    return NULL;
 }
 
 /**************************************************************************/
@@ -453,6 +622,7 @@ static PyMethodDef CPGMethods[] = {
     { "mcast_joined", (PyCFunction) py_cpg_mcast_joined, METH_VARARGS },
     { "get_quorate", (PyCFunction) py_cpg_quorum_get, METH_VARARGS },
     { "local_get", (PyCFunction) py_cpg_local_get, METH_VARARGS },
+    { "cmap_get", (PyCFunction) py_cmap_get, METH_VARARGS },
     {NULL, NULL, 0, NULL}
 };
 

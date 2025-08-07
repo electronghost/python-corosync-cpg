@@ -37,6 +37,13 @@ class CPG():
         """
         return cpg.get_quorate()
 
+    def cmap_get(self, key):
+        """
+        Utility method. Not actually related to Closed Process Groups; just gets
+        corosync configuration keys.
+        """
+        return cpg.cmap_get(key)
+
     def activate(self):
         """
         Idempotent activate call. This is only ever called from the backround

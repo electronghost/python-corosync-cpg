@@ -2,6 +2,7 @@
 
 from corosync.CPG import CPG
 from corosync.CPGThread import CPGThread
+from corosync import corosync_cpg as ocpg
 
 class MyCPG(CPG):
     def config_change(self, members, left, joined):
@@ -12,12 +13,14 @@ class MyCPG(CPG):
         print(f"Received '{message}' from {address[0]}:{address[1]}")
 
 if __name__ == "__main__":
-    cpg = MyCPG("HATEXCHANGE", ev)
+    cpg = MyCPG("HATEXCHANGE")
     try:
         CPGThread().add(cpg)
         CPGThread().start()
         cpg.send_message("Tralfamadore")
+        print(f"nodelist.node.0.ff={ocpg.cmap_get('nodelist.node.0.ff')}")
         CPGThread().stop()
     except:
         cpg.deactivate()
         CPGThread().stop()
+        raise
