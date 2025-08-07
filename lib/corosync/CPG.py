@@ -97,9 +97,10 @@ class CPG():
             ma = self._addr
         if ma is None:
             node = self.node_id()
-            with self._internal_lock:
-                self._addr = (node, os.getpid(), 0)
-                ma = self._addr
+            if node is not None:
+                with self._internal_lock:
+                    self._addr = (node, os.getpid(), 0)
+                    ma = self._addr
         return ma
 
     def _confchg_fn(self, name, members, left, joined):
