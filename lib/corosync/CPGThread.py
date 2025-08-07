@@ -2,7 +2,7 @@ import select
 import errno
 import traceback
 import inspect
-from threading import Thread, Lock
+from threading import Thread, Lock, Event
 
 class Singleton(type):
     """
@@ -50,24 +50,30 @@ class CPGThread(Thread, metaclass=Singleton):
 
     def __init__(self):
         super().__init__()
-        self.started = False
-        self.members = []
+        self._stop_flag = Event()
+        self._members_lock = Lock()
+        self._members = []
 
     def add(self, member):
-        if member in self.members:
-            raise CPGErr("Member already present")
-        self.members.append(member)
-        self.start()
+        with self._members_lock:
+            if member in self._members:
+                raise CPGErr("Member already present")
+            self._members.append(member)
+            self.start()
 
     def remove(self, member):
-        self.members.remove(member)
+        with self._members_lock:
+            self._members.remove(member)
+            mcount = len(self._members)
+            if mcount < 1:
+                self._stop_flag.set()
 
     def start(self):
         """
         Start handling events.
         """
-        if not self.started:
-            self.started = True
+        self._stop_flag.clear()
+        if not self.is_alive():
             super().start()
 
     def wait(self):
@@ -75,13 +81,12 @@ class CPGThread(Thread, metaclass=Singleton):
         This is for things which just want to run and run, handling events.
         """
         self.join()
-        self.started = False
 
     def stop(self):
         """
         Stops handling events and waits for the thread to end
         """
-        self.stop_flag = True
+        self._stop_flag.set()
         self.wait()
 
     def run(self):
@@ -90,21 +95,21 @@ class CPGThread(Thread, metaclass=Singleton):
         """
         try:
             select_timeout = 1.0
-            self.stop_flag = False
-            for m in self.members:
-                # The "activate" method on a CorosyncCPG is idempotent
-                m.activate()
-            while not self.stop_flag:
+            while not self._stop_flag.is_set():
                 members_by_fd = {}
-                for m in self.members:
-                    if m.is_active():
-                        members_by_fd[m.fd_get()] = m
+                with self._members_lock:
+                    mlist = [x for x in self._members]
+                for mb in mlist:
+                    # The "activate" method on a CorosyncCPG is idempotent
+                    mb.activate()
+                    if mb.is_active():
+                        members_by_fd[mb.fd_get()] = mb
                 if not members_by_fd:
                     # Nobody has an active FD, even after initialisation checked.
                     # Go to sleep for a little bit and wait for one. Mostly we won't
                     # encounter this as most users will add at least one member before
                     # calling start()
-                    select.select([], [], [], select_timeout)
+                    select.select([], [], [], 0.1)
                     continue
 
                 try:
@@ -119,7 +124,7 @@ class CPGThread(Thread, metaclass=Singleton):
                     # select_timeout happened
                     continue
 
-                if not self.stop_flag:
+                if not self._stop_flag.is_set():
                     for fd in ret[0]:
                         members_by_fd[fd].do_dispatch()
 

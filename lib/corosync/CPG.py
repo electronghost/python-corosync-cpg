@@ -1,5 +1,5 @@
 import os
-from threading import Event
+from threading import Event, Lock
 from corosync import corosync_cpg as cpg
 from corosync.CPGThread import CPGThread, CPGErr
 
@@ -19,15 +19,17 @@ class CPG():
     REASON_NODEDOWN = cpg.REASON_NODEDOWN
 
     def __init__(self, group):
-        self.group_name = group
-        self.handle = None
-        self.leaving = False
-        self.ready = Event()
-        self.fd = None
-        self.addr = None
+        self._internal_lock = Lock()
+        self._group_name = group
+        self._handle = None
+        self._leaving = False
+        self._ready = Event()
+        self._fd = None
+        self._addr = None
+        self._debug_count = 0
 
     def groupname(self):
-        return self.group_name
+        return self._group_name
 
     def is_quorate(self):
         """
@@ -37,11 +39,17 @@ class CPG():
         return cpg.get_quorate()
 
     def activate(self):
-        if self.handle:
-            return
-        self.handle = cpg.initialize(self)
-        self.ready.clear()
-        cpg.join(self.handle, self.group_name)
+        """
+        Idempotent activate call. This is only ever called from the backround
+        handling thread.
+        """
+        with self._internal_lock:
+            if self._handle:
+                return
+            self._handle = cpg.initialize(self)
+            self._ready.clear()
+            self._debug_count += 1
+            cpg.join(self._handle, self._group_name)
 
     def deactivate(self):
         """
@@ -49,66 +57,85 @@ class CPG():
         though; that is done by by the config change callback when it spots
         itself in the "members left" group.
         """
-        if self.handle and not self.leaving:
-            cpg.leave(self.handle, self.group_name)
-            self.leaving = True
+        with self._internal_lock:
+            if self._handle and not self._leaving:
+                cpg.leave(self._handle, self._group_name)
+                self._leaving = True
 
     def _shutdown(self):
-        cpg.finalize(self.handle)
+        with self._internal_lock:
+            # Read and clear the _handle, and
+            # forget other internal state
+            mh = self._handle
+            self._handle = None
+            self._ready.clear()
+            self._leaving = False
+            self._addr = None
+            self._fd = None
+        # Finalize the (now cleared) _handle without holding the
+        # lock.
+        cpg.finalize(mh)
         # CPGThread is a singleton, so this is safe
         CPGThread().remove(self)
-        self.ready.clear()
-        self.handle = None
-        self.leaving = False
-        self.addr = None
-        self.fd = None
 
     def is_active(self):
         """
         Used by the CPGThread to determine whether it's worth adding this object
         to the check.
         """
-        return self.handle is not None
+        with self._internal_lock:
+            return self._handle is not None
 
     def fd_get(self):
-        if self.handle is None:
-            return None
-        if self.fd is None:
-            self.fd = cpg.fd_get(self.handle)
-        return self.fd
+        with self._internal_lock:
+            if self._handle is None:
+                return None
+            if self._fd is None:
+                self._fd = cpg.fd_get(self._handle)
+            return self._fd
 
     def node_id(self):
         """
         Returns the local Corosync Node ID, or None if not active yet
         """
-        if self.handle is None:
-            return None
-        return cpg.local_get(self.handle)
+        with self._internal_lock:
+            if self._handle is None:
+                return None
+            return cpg.local_get(self._handle)
 
     def address(self):
-        if self.addr is None:
-            self.addr = (self.node_id(), os.getpid(), 0)
-        return self.addr
+        with self._internal_lock:
+            ma = self._addr
+        if ma is None:
+            node = self.node_id()
+            with self._internal_lock:
+                self._addr = (node, os.getpid(), 0)
+                ma = self._addr
+        return ma
 
     def _confchg_fn(self, name, members, left, joined):
         """
-        Called from C when a configuration change event occurs. We handle certain
+        Called from C when a configuration change event occurs. We _handle certain
         object-internal housekeeping here and then pass the call on to a method
         which can be overridden by child classes.
         """
-        if self.leaving:
-            myaddr = self.address()
-            for addr in left:
+        self._debug_count += 1
+        with self._internal_lock:
+            ml = self._leaving
+        if ml:
+            my_addr = self.address()
+            for _addr in left:
                 # Address is a tuple of nodeid, pid, reason. We look for our own
                 # nodeid and pid
-                if addr[0] == myaddr[0] and addr[1] == myaddr[1]:
+                if _addr[0] == my_addr[0] and _addr[1] == my_addr[1]:
                     self._shutdown()
                     break
         else:
-            # Raise the event indicating we are ready. This clears send_message()
+            # Raise the event indicating we are _ready. This clears send_message()
             # to operate safely.
-            if not self.ready.is_set():
-                self.ready.set()
+            self._debug_count += 1
+            self._ready.set()
+        # We do not hold the internal lock when passing this call on
         self.config_change(members, left, joined)
 
     def config_change(self, members, left, joined):
@@ -117,9 +144,12 @@ class CPG():
     def _deliver_fn(self, name, address, message):
         """
         Similar to the configuration change method, this passes the call on to
-        a method which can be more safely overriden. Unlink configuration change,
+        a method which can be more safely overriden. Unlike configuration change,
         we don't really need any internal processing here.
         """
+        with self._internal_lock:
+            pass
+        # We do not hold the internal lock when passing this call on
         self.message_received(address, message)
 
     def message_received(self, address, message):
@@ -130,18 +160,47 @@ class CPG():
         Send a message. Practically speaking the guarantee is never going to change
         as according to the Corosync docs, only CPG_TYPE_AGREED and CPG_TYPE_FIFO are
         implemented, and they are the same thing anyway.
+
+        Returns True if the message was sent, False otherwise.
+
+        The message will not be sent if the CPG is in the middle of shutting down.
+
+        Will wait up to 5s for a join to complete and deliver the first config change
+        message if necessary, but will throw an exception if that 5s is exceeded.
         """
-        if not self.ready.is_set():
-            # Wait at most 5s to become ready
-            if not self.ready.wait(5):
-                raise CPGErr("CPG took too long to become ready")
-        if self.handle is None:
+        with self._internal_lock:
+            if self._leaving:
+                return False
+        # Don't need or want the lock to check the _ready event status
+        if not self._ready.is_set():
+            if not self._ready.wait(5):
+                with self._internal_lock:
+                    if self._leaving:
+                        return False
+                    mc = self._debug_count
+                raise CPGErr("CPG took too long to become _ready {mc}")
+        with self._internal_lock:
+            mh = self._handle
+        if mh is None:
             raise CPGErr('CPG not active')
-        cpg.mcast_joined(self.handle, guarantee, message)
+        cpg.mcast_joined(mh, guarantee, message)
+        return True
 
     def do_dispatch(self):
-        if self.handle is None:
-            # How did we even get here?
-            return
-        cpg.dispatch_all(self.handle)
+        # Take the internal lock only just long enough to read the _handle's value
+        # We don't want to perform the dispatch with the lock held because that
+        # could deadlock
+        with self._internal_lock:
+            mh = self._handle
+        try:
+            cpg.dispatch_all(mh)
+        except:
+            # There is a (fairly high, on shutdown) chance that we finalize the CPG
+            # and null our _handle between reading the _handle and completing the
+            # dispatch_all. If that happens, we'll get and exception from cpg.dispatch_all()
+            # and we can re-raise if it wasn't because we were shut down.
+            with self._internal_lock:
+                if self._handle is None:
+                    return
+            raise
 
