@@ -2,6 +2,7 @@
 #include <string.h>
 #include <sys/uio.h>
 
+#define PY_SSIZE_T_CLEAN
 #include <Python.h>
 #include <corosync/cpg.h>
 #include <corosync/quorum.h>
