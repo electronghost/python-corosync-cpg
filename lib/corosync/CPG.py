@@ -27,6 +27,9 @@ class CPG():
         self.addr = None
         self.members = []
 
+    def groupname(self):
+        return self.group_name
+
     def is_quorate(self):
         """
         Utility method. Not actually related to Closed Process Groups; just asks
