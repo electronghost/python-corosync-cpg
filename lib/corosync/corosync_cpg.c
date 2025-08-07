@@ -348,7 +348,7 @@ static PyObject *py_cpg_fd_get(PyObject *self, PyObject *args)
 
 static PyObject *py_cpg_mcast_joined(PyObject *self, PyObject *args)
 {
-    int ret;
+    int ret, count;
     void *data;
     size_t length;
     cpg_handle_t handle;
@@ -361,7 +361,11 @@ static PyObject *py_cpg_mcast_joined(PyObject *self, PyObject *args)
     iov.iov_base = data;
     iov.iov_len = length;
 
-    ret = cpg_mcast_joined(handle, guarantee, &iov, 1);
+    count = 0;
+    do {
+        ret = cpg_mcast_joined(handle, guarantee, &iov, 1);
+        count++;
+    } while (ret == CS_ERR_TRY_AGAIN && count < 100);
     CHECK_RETURN_PYTHON_ERROR(ret, "cpg_mcast_joined");
 
     Py_INCREF(Py_None);
