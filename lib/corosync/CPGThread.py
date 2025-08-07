@@ -46,6 +46,10 @@ class CPGThread(Thread, metaclass=Singleton):
     """
     Thread which handles CPG memberships. It keeps watch on all their filedescriptors
     using select() and calls appropriate callbacks when things happen.
+
+    This is a background thread, which is has a Singleton metaclass, so there can be only
+    one instance of it in your process, which makes it safe to just use CPGThread() to obtain
+    the thread object wherever you call it and not keep the object stashed locally.
     """
 
     def __init__(self, daemon=True):
@@ -55,10 +59,17 @@ class CPGThread(Thread, metaclass=Singleton):
         self._members = []
 
     def add(self, member):
+        """
+        Adds a Corosync CPG object to the thread for monitoring, and causes the thread to start if it was not
+        already started.
+        """
         with self._members_lock:
             if member in self._members:
                 raise CPGErr("Member already present")
             self._members.append(member)
+            # Activate the member immediately. When the thread starts at least
+            # this should be approaching readiness.
+            member.activate()
             self.start()
 
     def remove(self, member):
@@ -99,10 +110,12 @@ class CPGThread(Thread, metaclass=Singleton):
                 with self._members_lock:
                     mlist = [x for x in self._members]
                 for mb in mlist:
-                    # The "activate" method on a CorosyncCPG is idempotent
-                    mb.activate()
                     fd = mb.fd_get()
-                    if fd is not None:
+                    if fd is None:
+                        # The "activate" method on a CorosyncCPG is idempotent. We can
+                        # call it whenever, in case the member has no fd yet.
+                        mb.activate()
+                    else:
                         members_by_fd[fd] = mb
                 try:
                     ret = select.select(list(members_by_fd.keys()), [], [], 0.1)

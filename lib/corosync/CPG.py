@@ -46,9 +46,13 @@ class CPG():
 
     def activate(self):
         """
-        Idempotent activate call. This is only ever called from the backround
-        handling thread.
+        Idempotent activate call. This initialises the connection to corosync and
+        attempts to join the CPG identified by the group name supplied to the constructor.
+
+        If will raise an exception if it fails.
         """
+        # May be called from the background thread, by the send_message() method or when adding
+        # the member to the CPGThread(), so needs to take the internal lock.
         with self._internal_lock:
             if self._handle:
                 return
@@ -83,6 +87,10 @@ class CPG():
         CPGThread().remove(self)
 
     def fd_get(self):
+        """
+        Returns the filedescriptor for the connection to Corosync. Used by the background
+        CPGThread() to monitor for activity.
+        """
         with self._internal_lock:
             if self._handle is None:
                 return None
@@ -92,7 +100,7 @@ class CPG():
 
     def node_id(self):
         """
-        Returns the local Corosync Node ID, or None if not active yet
+        Returns the local Corosync Node ID, or None if the object not active (no group membership)
         """
         with self._internal_lock:
             if self._handle is None:
@@ -100,6 +108,11 @@ class CPG():
             return cpg.local_get(self._handle)
 
     def address(self):
+        """
+        Returns a tuple of (node, pid, reason) which identifies the local group membership.
+        In this instance "reason" is always 0, since this is not a join or leave message, but
+        it is included for completeness as all addresses returned from corosync contain this field.
+        """
         with self._internal_lock:
             ma = self._addr
         if ma is None:
@@ -132,6 +145,10 @@ class CPG():
                     break
 
     def config_change(self, members, left, joined):
+        """
+        Does nothing. Should be overriden by subclasses which want to act on a config change
+        message.
+        """
         pass
 
     def _deliver_fn(self, name, address, message):
@@ -140,12 +157,12 @@ class CPG():
         a method which can be more safely overriden. Unlike configuration change,
         we don't really need any internal processing here.
         """
-        with self._internal_lock:
-            pass
-        # We do not hold the internal lock when passing this call on
         self.message_received(address, message)
 
     def message_received(self, address, message):
+        """
+        Does nothing. Should be overriden by subclasses which want to act on a received message.
+        """
         pass
 
     def send_message(self, message, guarantee=cpg.TYPE_AGREED):
@@ -153,6 +170,10 @@ class CPG():
         Send a message. Practically speaking the guarantee is never going to change
         as according to the Corosync docs, only CPG_TYPE_AGREED and CPG_TYPE_FIFO are
         implemented, and they are the same thing anyway.
+
+        You must make sure the CPG object has been added to the CPG Thread before calling
+        this method. This is not done automatically here because adding the object to the
+        thread is not idempotent.
 
         Returns True if the message was sent, False otherwise.
 
@@ -178,6 +199,10 @@ class CPG():
             # and null our _handle between reading the _handle and completing the
             # dispatch_all. If that happens, we'll get an exception from cpg.dispatch_all()
             # and we can re-raise if it wasn't because we were shut down.
+            #
+            # We only get the exception because we raise one on any error from cpg_dispatch(),
+            # and we can't reasonably check the error code from that because those errors are
+            # (according to the manual) undocumented.
             with self._internal_lock:
                 if self._handle is None:
                     return
