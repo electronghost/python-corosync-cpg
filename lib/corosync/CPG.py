@@ -25,7 +25,6 @@ class CPG():
         self.ready = Event()
         self.fd = None
         self.addr = None
-        self.members = []
 
     def groupname(self):
         return self.group_name
@@ -41,6 +40,7 @@ class CPG():
         if self.handle:
             return
         self.handle = cpg.initialize(self)
+        self.ready.clear()
         cpg.join(self.handle, self.group_name)
 
     def deactivate(self):
@@ -62,7 +62,6 @@ class CPG():
         self.leaving = False
         self.addr = None
         self.fd = None
-        self.members = []
 
     def is_active(self):
         """

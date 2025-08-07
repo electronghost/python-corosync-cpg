@@ -57,6 +57,7 @@ class CPGThread(Thread, metaclass=Singleton):
         if member in self.members:
             raise CPGErr("Member already present")
         self.members.append(member)
+        self.start()
 
     def remove(self, member):
         self.members.remove(member)
