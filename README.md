@@ -43,10 +43,9 @@ CPG objects may be given to the ```CPGThread().add()``` method before or after c
 to start the thread. Adding one afterwards may lead to a very small delay (at most 1s) in its initial operation,
 as the thread will be sleeping for at most that long.
 
-You must call ```CPGThread().stop()``` when you expect your program to exit, as this will close it down
-cleanly. Failure to do so will result in your process not exiting as it still has an active thread (direct exit
-calls will override this at the whim of the interpreter). There will be at most a 1s delay while the thread notices
-its "stop" flag and shuts down.
+The CPGThread() is a daemon thread, so it will exit unceremoniously when all other non-daemon threads have exited.
+You do not need to explicitly stop it. However, if you choose to ```CPGThread.wait()``` you might want to use
+```CPGThread().stop()``` from a callback to make your wait complete.
 
 ### CPGThread().add(cpg)
 

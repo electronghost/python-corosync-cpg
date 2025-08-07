@@ -48,8 +48,8 @@ class CPGThread(Thread, metaclass=Singleton):
     using select() and calls appropriate callbacks when things happen.
     """
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, daemon=True):
+        super().__init__(daemon=True)
         self._stop_flag = Event()
         self._members_lock = Lock()
         self._members = []
@@ -64,9 +64,6 @@ class CPGThread(Thread, metaclass=Singleton):
     def remove(self, member):
         with self._members_lock:
             self._members.remove(member)
-            mcount = len(self._members)
-            if mcount < 1:
-                self._stop_flag.set()
 
     def start(self):
         """
@@ -78,16 +75,19 @@ class CPGThread(Thread, metaclass=Singleton):
 
     def wait(self):
         """
-        This is for things which just want to run and run, handling events.
+        Wait for the thread to end. May be used by those who just want to handle
+        events.
         """
         self.join()
 
     def stop(self):
         """
-        Stops handling events and waits for the thread to end
+        Orders the thread to stop. Used by those handling events who want to exit.
+
+        Not strictly necessary now that this is a daemon thread; you do not have to
+        do this if you don't want to as it will exit when all foreground threads exit.
         """
         self._stop_flag.set()
-        self.wait()
 
     def run(self):
         """
