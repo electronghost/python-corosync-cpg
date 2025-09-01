@@ -96,6 +96,15 @@ This method is called from the CPGThread() thread.
 
 This is a utility method which is not strictly related to Closed Process Groups. It asks corosync if it is quorate, and returns a Boolean
 
+### cmap_get(config_item_name)
+
+This is a utility method which is not strictly related to Closed Process Groups. It fetches a corosync configuration item e.g.
+
+```
+print(f"Node 0 ID = {cpg.cmap_get('nodelist.node.0.nodeid')}")
+print(f"Node 0 Address = {cpg.cmap_get('nodelist.node.0.ring0_addr')}")
+```
+
 ### address(self)
 
 Returns a tuple identifying the address of this process in the CPG. This is only valid when the CPG object is actually part of a CPG, but it is safe to call in one of the callback
