@@ -547,7 +547,8 @@ static PyObject *py_cmap_get(PyObject *self, PyObject *args)
                 PYERR_FORMAT_CMAP("cmap_get_string", keyname, err)
                 goto fail_handle;
             }
-            PYretval = PyUnicode_FromStringAndSize(val.string, value_len);
+            /* cmap_get_string() gives us a C-style null-terminated string */
+            PYretval = PyUnicode_FromString(val.string);
             free(val.string);
             break;
         case CMAP_VALUETYPE_BINARY:
