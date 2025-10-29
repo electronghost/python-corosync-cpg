@@ -380,11 +380,13 @@ static PyObject *py_cpg_quorum_get(PyObject *self, PyObject *args)
 {
     quorum_handle_t q_handle;
     quorum_callbacks_t q_callbacks;
+    uint32_t quorum_type;
     int is_quorate;
     int ret;
 
     q_callbacks.quorum_notify_fn = NULL;
-    if (quorum_initialize(&q_handle, &q_callbacks, QUORUM_FREE) != CS_OK) {
+    quorum_type = QUORUM_FREE;
+    if (quorum_initialize(&q_handle, &q_callbacks, &quorum_type) != CS_OK) {
         PyErr_Format(py_cpg_error, "Cannot initialize QUORUM service");
         return NULL;
     }
