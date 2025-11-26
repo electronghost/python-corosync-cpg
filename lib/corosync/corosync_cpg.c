@@ -1,4 +1,5 @@
 #include <stdlib.h>
+#include <unistd.h>
 #include <string.h>
 #include <sys/uio.h>
 
@@ -13,6 +14,18 @@ do if (errcode != CS_OK) { \
     PyErr_Format(py_cpg_error, "%s(): returned error %d (%s)", report, errcode, cs_strerror(errcode)); \
     return NULL; \
 } while (0)
+
+#define MAX_TRIES 100
+#define RETRY_SLEEP 10000
+/* Note usleep() returns 0 or -1 so that last comparison is always true.
+ * If usleep() should not be called the earlier comparisons will have short-circuited
+ * out */
+# define CS_RETRY(expr) \
+  (__extension__                                                         \
+    ({ int __result, __count = 0;                                        \
+       do { __result = (int) (expr); __count++; }                   \
+       while (__result == CS_ERR_TRY_AGAIN && __count < MAX_TRIES && usleep(RETRY_SLEEP) < 1);      \
+       __result; }))
 
 /* This is where we keep the error, when there is one */
 static PyObject *py_cpg_error;
@@ -241,7 +254,7 @@ static PyObject *py_cpg_initialize(PyObject *self, PyObject *args)
     callbacks.cpg_deliver_fn = py_cpg_deliver_fn;
     callbacks.cpg_confchg_fn = py_cpg_confchg_fn;
 
-    ret = cpg_initialize(&handle, &callbacks);
+    ret = CS_RETRY(cpg_initialize(&handle, &callbacks));
     CHECK_RETURN_PYTHON_ERROR(ret, "cpg_initialize");
 
     if (py_cpg_add_callback_set(handle, PYcallbacks) < 0)
@@ -259,7 +272,7 @@ static PyObject *py_cpg_finalize(PyObject *self, PyObject *args)
     if (!PyArg_ParseTuple(args, "l", &handle))
         return NULL;
 
-    ret = cpg_finalize(handle);
+    ret = CS_RETRY(cpg_finalize(handle));
     CHECK_RETURN_PYTHON_ERROR(ret, "cpg_finalize");
 
     py_cpg_remove_callback_set(handle);
@@ -286,7 +299,7 @@ static PyObject *py_cpg_join(PyObject *self, PyObject *args)
     group_name.length = length;
     memcpy(group_name.value, name, length);
 
-    ret = cpg_join(handle, &group_name);
+    ret = CS_RETRY(cpg_join(handle, &group_name));
     CHECK_RETURN_PYTHON_ERROR(ret, "cpg_join");
 
     Py_INCREF(Py_None);
@@ -311,7 +324,7 @@ static PyObject *py_cpg_leave(PyObject *self, PyObject *args)
     group_name.length = length;
     memcpy(group_name.value, name, length);
 
-    ret = cpg_leave(handle, &group_name);
+    ret = CS_RETRY(cpg_leave(handle, &group_name));
     CHECK_RETURN_PYTHON_ERROR(ret, "cpg_leave");
 
     Py_INCREF(Py_None);
@@ -326,7 +339,7 @@ static PyObject *py_cpg_dispatch_all(PyObject *self, PyObject *args)
     if (!PyArg_ParseTuple(args, "K", &handle))
         return NULL;
 
-    ret = cpg_dispatch(handle, CS_DISPATCH_ALL);
+    ret = CS_RETRY(cpg_dispatch(handle, CS_DISPATCH_ALL));
     CHECK_RETURN_PYTHON_ERROR(ret, "cpg_dispatch_all");
 
     Py_INCREF(Py_None);
@@ -341,7 +354,7 @@ static PyObject *py_cpg_fd_get(PyObject *self, PyObject *args)
     if (!PyArg_ParseTuple(args, "K", &handle))
         return NULL;
 
-    ret = cpg_fd_get(handle, &fd);
+    ret = CS_RETRY(cpg_fd_get(handle, &fd));
     CHECK_RETURN_PYTHON_ERROR(ret, "cpg_fd_get");
 
     return PyLong_FromLong(fd);
@@ -349,7 +362,7 @@ static PyObject *py_cpg_fd_get(PyObject *self, PyObject *args)
 
 static PyObject *py_cpg_mcast_joined(PyObject *self, PyObject *args)
 {
-    int ret, count;
+    int ret;
     void *data;
     size_t length;
     cpg_handle_t handle;
@@ -362,11 +375,7 @@ static PyObject *py_cpg_mcast_joined(PyObject *self, PyObject *args)
     iov.iov_base = data;
     iov.iov_len = length;
 
-    count = 0;
-    do {
-        ret = cpg_mcast_joined(handle, guarantee, &iov, 1);
-        count++;
-    } while (ret == CS_ERR_TRY_AGAIN && count < 100);
+    ret = CS_RETRY(cpg_mcast_joined(handle, guarantee, &iov, 1));
     CHECK_RETURN_PYTHON_ERROR(ret, "cpg_mcast_joined");
 
     Py_INCREF(Py_None);
@@ -386,12 +395,12 @@ static PyObject *py_cpg_quorum_get(PyObject *self, PyObject *args)
 
     q_callbacks.quorum_notify_fn = NULL;
     quorum_type = QUORUM_FREE;
-    if (quorum_initialize(&q_handle, &q_callbacks, &quorum_type) != CS_OK) {
+    if (CS_RETRY(quorum_initialize(&q_handle, &q_callbacks, &quorum_type)) != CS_OK) {
         PyErr_Format(py_cpg_error, "Cannot initialize QUORUM service");
         return NULL;
     }
 
-    ret = quorum_getquorate(q_handle, &is_quorate);
+    ret = CS_RETRY(quorum_getquorate(q_handle, &is_quorate));
     /* Always want to finalize, whether this worked or not */
     quorum_finalize(q_handle);
     CHECK_RETURN_PYTHON_ERROR(ret, "quorum_getquorate");
@@ -407,7 +416,7 @@ static PyObject *py_cpg_local_get(PyObject *self, PyObject *args)
     int ret;
 
     if (!PyArg_ParseTuple(args, "K", &handle)) goto fail;
-    ret = cpg_local_get(handle, &node_id);
+    ret = CS_RETRY(cpg_local_get(handle, &node_id));
     CHECK_RETURN_PYTHON_ERROR(ret, "cpg_local_get");
 
     return PyLong_FromUnsignedLong(node_id);
