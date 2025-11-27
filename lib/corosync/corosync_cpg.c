@@ -459,7 +459,7 @@ static PyObject *py_cmap_get(PyObject *self, PyObject *args)
 
     err = cmap_initialize(&handle);
     if (err != CS_OK) {
-        PyErr_Format(py_cpg_error, "Cannot initialize CMAP service: %d (%s)");
+        PyErr_Format(py_cpg_error, "Cannot initialize CMAP service");
         goto fail;
     }
     /* cmap_get() with a NULL value pointer will just get us length and type */
